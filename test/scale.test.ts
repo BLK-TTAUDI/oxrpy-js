@@ -348,3 +348,23 @@ describe("slow handlers", () => {
     expect(pool.stats.perServer.a.handlerTime).toBeLessThan(1);
   });
 });
+
+it("leaves offline servers out of the average interval", async () => {
+  vi.spyOn(LogFollower.prototype, "nextDelay").mockImplementation((data) => (data?.Online ? 10 : 150));
+  let back = false;
+  const { fetch } = fakeFetch((call) => ok({ ...TOP, Online: back || call.headers.get("server-key") === "ka", Events: [] }));
+  const pool = new ServerPool({ rateLimit: "none", fetch });
+  pool.add("on", "ka");
+  pool.add("off", "kb");
+  pool.on("Events", () => {});
+  const running = pool.runForever();
+  await wait(500);
+  const stats = pool.stats;
+  expect(stats.perServer.off.interval).toBeGreaterThan(0.12);
+  expect(stats.slowestInterval).toBe(stats.perServer.on.interval);
+  back = true;
+  await wait(400);
+  expect(pool.stats.perServer.off.interval).toBeLessThan(0.12); // starts afresh once it's back
+  pool.stop();
+  await running;
+});

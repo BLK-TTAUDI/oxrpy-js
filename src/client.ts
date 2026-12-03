@@ -19,7 +19,8 @@ import { sleep } from "./util.js";
 import { CommandWindow, chunk, planGroupChanges, planStaffChanges, type UserKey } from "./sync.js";
 import type {
   ApiStatus, Atm, AuditEntry, AuditPage, Ban, BansPage, Catalogue, CommandLog, CommandResult, CommandResultLog,
-  CommandStatus, Event, Group, Incidents, JoinLog, KillLog, ModCall, Player, QueueEntry, RadioCall, Robbery,
+  CommandStatus, Event, Group, Incidents, JoinLog, KillLog, MapItem, MapItemStyle, MapItemsPage, MapKit, MapShare,
+  ModCall, MovedMapItem, NewMapItem, Player, QueueEntry, RadioCall, Robbery,
   ServerData, Settings, Shot, Staff, Teams, Tracks, Vehicle, World,
 } from "./types.js";
 
@@ -457,6 +458,11 @@ export class OxfordAPI {
   getRobberies(options: CachedReadOptions = {}): Promise<Robbery[] | null> { return this.section("Robberies", options); }
   getAtms(options: CachedReadOptions = {}): Promise<Atm[] | null> { return this.section("Atms", options); }
   getIncidents(options: CachedReadOptions = {}): Promise<Incidents | null> { return this.section("Incidents", options); }
+  /**
+   * MapKit: the save that's on the map now, how many items are on it, and the server's saves (only
+   * the saves while offline; `null` without MapKit). The items themselves are in `getMapItems`.
+   */
+  getMap(options: CachedReadOptions = {}): Promise<MapKit | null> { return this.section("Map", options); }
   getStaff(options: CachedReadOptions = {}): Promise<Staff | null> { return this.section("Staff", options); }
   getGroups(options: CachedReadOptions = {}): Promise<Group[] | null> { return this.section("Groups", options); }
   getSettings(): Promise<Settings | null> { return this.section("Settings"); }
@@ -611,6 +617,40 @@ export class OxfordAPI {
     }
   }
 
+  /** A command that answers with data: the JSON in its `Message`. */
+  private async ask<T>(command: string): Promise<T> {
+    const result = await this.runCommand(command, { check: true });
+    if (String(result.Status ?? "").toLowerCase() === "pending") {
+      throw new OxfordAPIError("The server took too long to answer the command; try again shortly");
+    }
+    try {
+      return JSON.parse(result.Message ?? "") as T;
+    } catch {
+      throw new OxfordAPIError(`The command's answer wasn't JSON: ${JSON.stringify(String(result.Message).slice(0, 200))}`);
+    }
+  }
+
+  /**
+   * One page (up to 200) of what's on the map now (MapKit). `iterMapItems` goes through them all.
+   * This is a command, so the server must be online and it counts towards the command limits.
+   */
+  getMapItems(page = 1): Promise<MapItemsPage> { return this.ask(commands.getMapItems(page)); }
+
+  /**
+   * Everything on the map now (MapKit), a command for every 200 items. If staff are building while
+   * you read, an item can be missed or come twice: go by its `Uid`.
+   */
+  async *iterMapItems(): AsyncGenerator<MapItem> {
+    for (let page = 1; ; page++) {
+      const answer = await this.getMapItems(page);
+      yield* answer.Items ?? [];
+      if (page >= (answer.Pages ?? 0)) return;
+    }
+  }
+
+  /** What's in a map share code (`M-7K2QX9`), before you import it with `importMap`. */
+  peekMap(code: string): Promise<MapShare> { return this.ask(commands.peekMap(code)); }
+
   private send(command: string, options: CommandOptions = {}): Promise<CommandResult> {
     return this.runCommand(command, { check: options.check ?? true });
   }
@@ -659,10 +699,50 @@ export class OxfordAPI {
   assignIncident(incidentId: string, player: Target, o?: CommandOptions) { return this.send(commands.assignIncident(incidentId, player), o); }
   closeIncident(incidentId: string, o?: CommandOptions) { return this.send(commands.closeIncident(incidentId), o); }
   radio(team: string, message: string, o?: CommandOptions) { return this.send(commands.radio(team, message), o); }
-  startCallout(team: "Fire" | "Highways", key: string, o?: CommandOptions) { return this.send(commands.startCallout(team, key), o); }
+  startCallout(team: string, key: string, o?: CommandOptions) { return this.send(commands.startCallout(team, key), o); }
   ambulanceCallout(player?: Target, o?: CommandOptions) { return this.send(commands.ambulanceCallout(player), o); }
   listCallouts(o?: CommandOptions) { return this.send(commands.listCallouts(), o); }
   stopFires(o?: CommandOptions) { return this.send(commands.stopFires(), o); }
+  // MapKit. A `slot` is one of the server's saves: its number in the list, its `Id` or its name, all
+  // in `(await api.getMap()).Slots`.
+  /** Put a save on the map, in place of what's there. */
+  loadMap(slot: Target, o?: CommandOptions) { return this.send(commands.loadMap(slot), o); }
+  /** Save the map into the save that's on it, or over another one. */
+  saveMap(slot?: Target, o?: CommandOptions) { return this.send(commands.saveMap(slot), o); }
+  /** Save the map as a new save. Needs someone in the server, and names can only be sent once a minute. */
+  saveMapAs(name: string, o?: CommandOptions) { return this.send(commands.saveMapAs(name), o); }
+  renameMap(slot: Target, name: string, o?: CommandOptions) { return this.send(commands.renameMap(slot, name), o); }
+  /** Delete a save for good. */
+  deleteMap(slot: Target, o?: CommandOptions) { return this.send(commands.deleteMap(slot), o); }
+  /** Choose the save that loads when the server starts, or `null` for none. */
+  setStartupMap(slot: Target | null, o?: CommandOptions) { return this.send(commands.setStartupMap(slot), o); }
+  /** Take the map back to how its save was last saved. */
+  discardMapChanges(o?: CommandOptions) { return this.send(commands.discardMapChanges(), o); }
+  /** Take everything off the map. The saves are kept. */
+  clearMap(o?: CommandOptions) { return this.send(commands.clearMap(), o); }
+  /** Make a code for a copy of a save, which another server can import. The code is in `Message`. */
+  shareMap(slot: Target, o?: CommandOptions) { return this.send(commands.shareMap(slot), o); }
+  /** A save's current share code, in `Message`, without making a new one. */
+  getMapShareCode(slot: Target, o?: CommandOptions) { return this.send(commands.getMapShareCode(slot), o); }
+  /** Make a new save from a share code. `custom: true` also adds the custom signs and vehicles that come with it to your own. */
+  importMap(code: string, name?: string, { custom, ...o }: CommandOptions & { custom?: boolean } = {}) {
+    return this.send(commands.importMap(code, name, custom), o);
+  }
+  /**
+   * Put up to 500 items on the map at once: `[{ Id: "sign:RoadClosed", X: -616.3, Y: 4, Z: 1712.9, Yaw: 90 }]`.
+   * `Id`s are in the Catalogue's `MapKit` list. The new items' `Uid`s are in `Message`.
+   */
+  placeMapItems(items: NewMapItem | readonly NewMapItem[], o?: CommandOptions) { return this.send(commands.placeMapItems(items), o); }
+  /** Move up to 500 items that are already on the map, by `Uid`. */
+  moveMapItems(items: MovedMapItem | readonly MovedMapItem[], o?: CommandOptions) { return this.send(commands.moveMapItems(items), o); }
+  /** Take one item or up to 500 off the map, by `Uid`. */
+  removeMapItems(uids: string | readonly string[], o?: CommandOptions) { return this.send(commands.removeMapItems(uids), o); }
+  /** Change an item's setting, such as a speed camera's limit in mph. */
+  setMapItem(uid: string, value: string | number, o?: CommandOptions) { return this.send(commands.setMapItem(uid, value), o); }
+  /** Resize an item, in times its normal size: one number for all of it, or x, y and z. `1` puts it back. Only Blocks, Custom and Plants items. */
+  resizeMapItem(uid: string, x: number, y?: number, z?: number, o?: CommandOptions) { return this.send(commands.resizeMapItem(uid, x, y, z), o); }
+  /** Set an item's whole style. Anything left out goes back to the item's own; `{}` takes the style off. */
+  styleMapItem(uid: string, style: MapItemStyle, o?: CommandOptions) { return this.send(commands.styleMapItem(uid, style), o); }
   /** Change a setting; `value` is sent as JSON. Lists and objects replace the whole value: see `updateSetting`. */
   setSetting(name: string, value: unknown, o?: CommandOptions) { return this.send(commands.setSetting(name, value), o); }
   newJoinCode(o?: CommandOptions) { return this.send(commands.newJoinCode(), o); }

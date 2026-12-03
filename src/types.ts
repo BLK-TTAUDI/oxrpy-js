@@ -9,7 +9,7 @@
 /** `[x, y, z]` in studs. */
 export type Position = [number, number, number];
 
-export type TeamName = "Civilian" | "Police" | "Ambulance" | "Highways" | "Fire" | "Jailed";
+export type TeamName = "Civilian" | "Police" | "Ambulance" | "Highways" | "Fire" | "Dispatch" | "Jailed";
 
 export interface ServerInfo {
   ServerId?: string;
@@ -49,6 +49,10 @@ export interface Player {
   DisplayName?: string;
   Team?: string | null;
   Callsign?: string | null;
+  /** Their rank on the team they're on (`Rank` is their staff rank). */
+  TeamRank?: { Rank?: number; Name?: string } | null;
+  TeamXP?: number | null;
+  Uniform?: { Custom?: boolean; Id?: string; Name?: string } | null;
   Rank?: string | null;
   RankId?: string | null;
   Position?: Position | null;
@@ -196,6 +200,105 @@ export interface Incidents {
   Operators?: Array<Record<string, unknown>>;
   Timeline?: Array<Record<string, unknown>>;
 }
+
+/** One entry in `Callouts`: an NPC callout for Police, Ambulance or Highways. */
+export interface Callout {
+  Id?: string;
+  Key?: string;
+  Team?: string;
+  Type?: string;
+  Priority?: number;
+  Position?: Position | null;
+  StartedAt?: number;
+  ArrivedBy?: number | null;
+  Responders?: number[];
+  IncidentId?: string | null;
+  ForDispatch?: boolean;
+  JointWith?: string | null;
+}
+
+/** The Dispatch team's NPC 999 calls and crews. The game only shows these to dispatchers. */
+export interface Dispatch {
+  Calls?: Array<{
+    Id?: string;
+    Key?: string | null;
+    Type?: string;
+    Team?: string | null;
+    Priority?: number;
+    Stage?: "Ringing" | "On call" | "Waiting" | "Dispatched" | "En route" | "On scene";
+    Place?: string;
+    Position?: Position | null;
+    AnsweredBy?: number | null;
+    DispatchedBy?: number | null;
+    Crews?: string[];
+    Responders?: number[];
+    Assigned?: number[];
+    CreatedAt?: number;
+    OnSceneAt?: number | null;
+    Training?: boolean;
+  }>;
+  Crews?: Array<{
+    Id?: string;
+    Callsign?: string;
+    Name?: string;
+    Kind?: string;
+    Team?: string;
+    Status?: string;
+    Position?: Position | null;
+    IncidentId?: string | null;
+    EtaSeconds?: number | null;
+  }>;
+}
+
+export interface Bollard {
+  Name?: string;
+  State?: "Up" | "Lowering" | "Down" | "Raising";
+  LoweredFor?: string | null;
+  Position?: Position | null;
+}
+
+/** One of the server's saved maps. */
+export interface MapSave { Id?: string; Name?: string; Count?: number; Updated?: number }
+
+/** `Map`: what staff have built onto the map with MapKit, and the saves it's kept in. */
+export interface MapKit {
+  Active?: string | null;
+  ActiveName?: string | null;
+  Dirty?: boolean | null;
+  Count?: number | null;
+  Max?: number;
+  MaxSlots?: number;
+  Busy?: "Loading" | "Saving" | null;
+  Startup?: string | null;
+  Slots?: MapSave[];
+}
+
+/** `C` colour (`"C4281C"`), `M` material, `T` transparency, `N` whether it collides, `I` a picture. */
+export interface MapItemStyle { C?: string; M?: string; T?: number; N?: boolean; I?: number | string; [key: string]: unknown }
+
+interface MapItemPlace {
+  X: number;
+  Y: number;
+  Z: number;
+  Yaw?: number;
+  Tilt?: number;
+  Roll?: number;
+  Scale?: [number, number, number];
+}
+
+/** An item for `placeMapItems`. `Id` is from the Catalogue's `MapKit` list. */
+export interface NewMapItem extends MapItemPlace { Id: string; Value?: string | number; Props?: MapItemStyle }
+
+/** An item for `moveMapItems`. */
+export interface MovedMapItem extends MapItemPlace { Uid: string }
+
+/** One item on the map, from `getMapItems`. */
+export interface MapItem extends Partial<MapItemPlace> { Uid?: string; Id?: string; Value?: string | number; Props?: MapItemStyle }
+
+export interface MapItemsPage { Page?: number; Pages?: number; Count?: number; Items?: MapItem[] }
+
+/** What `peekMap` finds in a share code. `CanSign`/`CanVehicle` are `true`, or why the custom designs can't be added to your server. */
+export interface MapShare { Name?: string; Count?: number; Sign?: unknown; Vehicle?: unknown; CanSign?: true | string; CanVehicle?: true | string }
 
 export interface StaffMember { UserId?: number; Username?: string | null; RankId?: string; Rank?: string; Online?: boolean }
 export interface Rank { Id?: string; Name?: string; Priority?: number; Sync?: { GroupId?: number; Rank?: number | null } }
@@ -380,6 +483,10 @@ export interface ServerData {
   Robberies?: Robbery[] | null;
   Atms?: Atm[] | null;
   Incidents?: Incidents | null;
+  Callouts?: Callout[] | null;
+  Dispatch?: Dispatch | null;
+  Map?: MapKit | null;
+  Bollards?: Bollard[] | null;
   Staff?: Staff | null;
   Groups?: Group[] | null;
   Bans?: BansPage | null;

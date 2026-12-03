@@ -167,3 +167,52 @@ describe("map", () => {
     expect(() => map.toPixels(null)).toThrow(TypeError);
   });
 });
+
+describe("MapKit", () => {
+  const page = (Page: number, Pages: number, ...uids: string[]) =>
+    ok({ ...OK, Message: JSON.stringify({ Page, Pages, Count: 3, Items: uids.map((Uid) => ({ Uid, Id: "cone", X: 1, Y: 2, Z: 3 })) }) });
+
+  it("reads the saves", async () => {
+    const Map = { Active: null, Slots: [{ Id: "a1", Name: "Roadworks", Count: 4, Updated: 1 }] };
+    const { api, calls } = client([ok({ ...TOP, Map })]);
+    expect(await api.getMap()).toEqual(Map);
+    expect(calls[0].url.searchParams.get("Map")).toBe("true");
+    expect(await api.getMap({ maxAge: 60 })).toEqual(Map);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("goes through every page of items", async () => {
+    const { api, calls } = client([page(1, 2, "i1", "i2"), page(2, 2, "i3"), page(1, 0)]);
+    const uids: unknown[] = [];
+    for await (const item of api.iterMapItems()) uids.push(item.Uid);
+    expect(uids).toEqual(["i1", "i2", "i3"]);
+    expect(calls.map((c) => c.body.command)).toEqual(["map items 1", "map items 2"]);
+    for await (const item of api.iterMapItems()) uids.push(item.Uid); // an empty map
+    expect(uids).toHaveLength(3);
+    expect(() => api.getMapItems(0)).toThrow(RangeError);
+  });
+
+  it("peeks at a share code, and reports answers it can't use", async () => {
+    const { api, calls } = client([
+      ok({ ...OK, Message: '{"Name":"Race day","Count":9}' }),
+      ok({ Status: "Failed", Code: "PACKAGE_REQUIRED", Message: "MapKit only" }),
+      ok({ Status: "Pending", CommandId: "c" }),
+      ok(OK),
+    ]);
+    expect(await api.peekMap("M-7K2QX9")).toEqual({ Name: "Race day", Count: 9 });
+    expect(calls[0].body).toEqual({ command: "map peek M-7K2QX9" });
+    await expect(api.peekMap("M-7K2QX9")).rejects.toThrow("MapKit only");
+    await expect(api.peekMap("M-7K2QX9")).rejects.toThrow("too long");
+    await expect(api.peekMap("M-7K2QX9")).rejects.toThrow("JSON");
+  });
+
+  it("takes options, and one item on its own", async () => {
+    const { api, calls } = client([ok(OK), ok(OK)]);
+    await api.importMap("M-7K2QX9", "Race day", { custom: true });
+    await api.placeMapItems({ Id: "cone", X: 1, Y: 2, Z: 3 });
+    expect(calls.map((c) => c.body.command)).toEqual([
+      "map import M-7K2QX9 --custom Race day", 'map place [{"Id":"cone","X":1,"Y":2,"Z":3}]']);
+    expect(() => api.placeMapItems([{ Id: "cone", X: NaN, Y: 2, Z: 3 }])).toThrow(TypeError);
+    expect(() => api.removeMapItems(Array(501).fill("i1"))).toThrow(RangeError);
+  });
+});

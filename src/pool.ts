@@ -39,6 +39,13 @@ export interface PoolRunOptions {
   adaptive?: boolean;
   /** The slowest a quiet server is polled, in seconds (default 5). */
   maxIdle?: number;
+  /**
+   * The slowest a server that stays offline is checked, in seconds (default 120). It's every 30
+   * seconds for the first 5 minutes, then less and less often. Raise it if you follow thousands of
+   * servers; 30 keeps checking at the same rate. Nothing is missed, but you hear that a server is
+   * back up to this much later.
+   */
+  maxOffline?: number;
   signal?: AbortSignal;
 }
 
@@ -81,9 +88,9 @@ export interface PoolStats {
   waiting: number;
   /** True while Oxford's API looks down and the pool is holding polls back until it answers. */
   apiDown: boolean;
-  /** The average of the servers' `interval`: typical seconds between updates. */
+  /** The average `interval` of the servers that aren't offline (offline ones are checked less often on purpose): typical seconds between updates. */
   averageInterval?: number;
-  /** The longest `interval`: the most out of date any server gets. */
+  /** The longest `interval` of those servers: the most out of date any of them gets. */
   slowestInterval?: number;
   /** Each server's stats, by name. */
   perServer: Record<string, ServerStats>;
@@ -405,7 +412,7 @@ export class ServerPool {
   get stats(): PoolStats {
     const recent = this.sent.total();
     const all = [...this.serverStats.values()];
-    const intervals = all.filter((s) => s.interval !== undefined && s.failed === undefined).map((s) => s.interval!);
+    const intervals = all.filter((s) => s.interval !== undefined && s.failed === undefined && s.online !== false).map((s) => s.interval!);
     const buckets = [this.sharedLimiters?.data, this.ipBucket].filter((b) => b !== undefined);
     return {
       servers: this.servers.size,
@@ -446,14 +453,17 @@ export class ServerPool {
     this.serverStats.set(name, stats);
     const onPoll = (data: ServerData) => {
       const now = Date.now();
-      if (stats.lastPoll !== undefined) {
+      const online = Boolean(data.Online);
+      if (online && stats.online === false) {
+        stats.interval = undefined; // back online: the slow checks while offline don't count
+      } else if (stats.lastPoll !== undefined) {
         const gap = (now - stats.lastPoll) / 1000;
         stats.interval = stats.interval === undefined ? gap : stats.interval * 0.7 + gap * 0.3;
       }
       stats.lastPoll = now;
       stats.polls += 1;
       stats.errors = 0;
-      stats.online = Boolean(data.Online);
+      stats.online = online;
       stats.players = data.Server?.CurrentPlayers;
       this.outage.succeeded();
     };
@@ -462,7 +472,7 @@ export class ServerPool {
         sections: o.sections, limit: o.limit, skipExisting: o.skipExisting, saveTo,
         // Carry on from a position kept in memory (after updateKey) unless saveDir has one.
         cursor: saveTo ? undefined : api.cursor,
-        adaptive: o.adaptive, maxIdle: o.maxIdle, signal, onPoll,
+        adaptive: o.adaptive, maxIdle: o.maxIdle, maxOffline: o.maxOffline, signal, onPoll,
         onHandled: (seconds) => { stats.handlerTime = seconds; },
         // The outage gate does the long waiting, so a server comes back soon after the API.
         maxApiErrorDelay: 5000,

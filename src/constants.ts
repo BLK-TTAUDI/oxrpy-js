@@ -6,8 +6,8 @@ export const BASE_URL = "https://api.oxfd.re/v1";
 export const SECTIONS = [
   // Live
   "Players", "Tracks", "Vehicles", "World", "Teams", "Queue", "Robberies", "Atms", "Incidents",
-  "Fires", "Medical", "Trees", "TrafficLights", "Doors", "Radio", "Jobs", "Bounties", "Economy",
-  "Trailers", "Placeables", "PlaceablesSummary",
+  "Callouts", "Dispatch", "Map", "Fires", "Medical", "Trees", "TrafficLights", "Bollards", "Doors",
+  "Radio", "Jobs", "Bounties", "Economy", "Trailers", "Placeables", "PlaceablesSummary",
   // Server
   "Staff", "Groups", "Bans", "Settings", "Catalogue",
   // Logs
@@ -42,5 +42,5 @@ export function sectionName(name: string): string {
   return LOOKUP.get(name.toLowerCase()) ?? name;
 }
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 export const USER_AGENT = `oxrpy-js/${VERSION} (+https://github.com/BLK-TTAUDI/oxrpy-js)`;

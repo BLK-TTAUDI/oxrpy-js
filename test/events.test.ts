@@ -152,6 +152,36 @@ describe("saving the position", () => {
     await loop.return(undefined);
   });
 
+  it("only saves when the position has moved, and tries a failed save again", async () => {
+    const saves: any[] = [];
+    let broken = false;
+    const store = {
+      load: () => saves.at(-1) ?? null,
+      save: (s: any) => { if (broken) throw new Error("disk full"); saves.push(s); },
+    };
+    const quiet = ok({ ...TOP, Cursor: 5, Events: [] });
+    const busy = ok({ ...TOP, Cursor: 6, Events: [{ Seq: 6 }] });
+    const f = client([quiet, quiet, busy, busy]).api.follow(["Events"], { saveTo: store });
+    for (let i = 0; i < 4; i++) {
+      await f.poll();
+      await f.save();
+    }
+    expect(saves.map((s) => s.Cursor)).toEqual([5, 6]);
+
+    const resumed = client([busy, ok({ ...TOP, Cursor: 7, Events: [{ Seq: 7 }] })]).api.follow(["Events"], { saveTo: store });
+    await resumed.poll();
+    await resumed.save();
+    expect(saves).toHaveLength(2); // what it resumed from is already saved
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await resumed.poll();
+    broken = true;
+    await resumed.save();
+    broken = false;
+    await resumed.save();
+    expect(saves.map((s) => s.Cursor)).toEqual([5, 6, 7]);
+  });
+
   it("works with your own store, and ignores broken files", async () => {
     const store = { state: { Version: 1, Cursor: 40, Handled: { Events: 40 }, SavedAt: 0 }, load() { return this.state; }, save(s: any) { this.state = s; } };
     const { api, calls } = client([ok({ ...TOP, Cursor: 41, Events: [{ Seq: 41 }] })]);
@@ -189,5 +219,20 @@ describe("adaptive polling", () => {
     const plain = new LogFollower(api, ["Events"]);
     plain.process({ ...beat(0), Events: [] });
     expect(plain.nextDelay()).toBeCloseTo(1000, -2);
+  });
+
+  it("checks servers that stay offline less often", () => {
+    const { api } = client([]);
+    const offline = (seconds?: number): ServerData => ({
+      ...TOP, Online: false, NextHeartbeat: null, LastHeartbeat: seconds === undefined ? null : Date.now() / 1000 - seconds,
+    });
+    const f = new LogFollower(api, ["Events"], { adaptive: true });
+    expect(f.nextDelay(offline(60))).toBe(30_000);
+    expect(f.nextDelay(offline(600)) / 1000).toBeCloseTo(60, 0);
+    expect(f.nextDelay(offline(86_400))).toBe(120_000);
+    expect(f.nextDelay(offline())).toBe(120_000); // never been online
+    expect(new LogFollower(api, ["Events"], { adaptive: true, maxOffline: 600 }).nextDelay(offline(86_400))).toBe(600_000);
+    expect(new LogFollower(api, ["Events"], { adaptive: true, maxOffline: 30 }).nextDelay(offline(86_400))).toBe(30_000);
+    expect(new LogFollower(api).nextDelay(offline(86_400))).toBe(30_000); // only with adaptive
   });
 });

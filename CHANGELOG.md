@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.6.0
+
+### MapKit
+
+Oxford's map update lets staff build onto the map (cones, barriers, signs, scene props...) and keep
+it in saves. All of it works from oxrpy now. See [MapKit](https://oxrpy.org/js/map/#mapkit).
+
+- **`getMap()`:** what's on the map now, and the server's saves.
+- **Saves:** `loadMap`, `saveMap`, `saveMapAs`, `renameMap`, `deleteMap`, `setStartupMap`,
+  `discardMapChanges` and `clearMap`.
+- **Sharing:** `shareMap`, `getMapShareCode`, `peekMap` and `importMap`.
+- **Items:** `getMapItems`, `iterMapItems`, `placeMapItems`, `moveMapItems`,
+  `removeMapItems`, `setMapItem`, `resizeMapItem` and `styleMapItem`.
+
+### Also new in Oxford's API
+
+- **The `Callouts`, `Dispatch`, `Map` and `Bollards` sections** are known by name and typed, and
+  players have `TeamRank`, `TeamXP` and `Uniform`.
+- **The Dispatch team:** `teamAnnounce` can send to it.
+- **`startCallout`** takes Police and Ambulance callouts as well as Fire and Highways.
+
+### For apps that follow thousands of servers
+
+- **Servers that stay offline are checked less often** in a pool (or with `adaptive`): every 30
+  seconds for the first 5 minutes, then less and less, down to every 2 minutes. You may hear that a
+  server is back a little later; nothing is missed. `maxOffline` changes the 2 minutes, and 30 goes
+  back to how it was.
+- **`pool.stats`' average and slowest intervals leave offline servers out**, since they're checked
+  less often on purpose.
+- **Positions are only saved when they've moved**, instead of after every poll. If you use your own
+  store, `SavedAt` is now when the position last moved.
+
 ## 0.5.0
 
 - **Slow handlers are reported:** a handler that takes more than 5 seconds now logs a warning

@@ -42,6 +42,8 @@ export interface FollowOptions {
   adaptive?: boolean;
   /** The slowest polling gets with `adaptive`, in seconds (default 5). */
   maxIdle?: number;
+  /** The slowest a server that stays offline is checked with `adaptive`, in seconds (default 120). */
+  maxOffline?: number;
 }
 
 export interface IterateOptions {
@@ -92,6 +94,7 @@ export class LogFollower implements AsyncIterable<Poll> {
   resumed = false;
   readonly adaptive: boolean;
   readonly maxIdle: number;
+  readonly maxOffline: number;
   /**
    * The longest wait after an API problem (see `isApiProblem`), in ms. The pool lowers it, because
    * it watches for outages itself and holds every server back together.
@@ -99,6 +102,8 @@ export class LogFollower implements AsyncIterable<Poll> {
   maxApiErrorDelay = 60_000;
   private readonly store?: StateStore;
   private loaded = false;
+  /** The position last saved (as JSON), so it's only written again once it has moved. */
+  private saved?: string;
   /** Ask for just the newest entry of each log next time (set by `skipBacklog()`). */
   private light = false;
   /**
@@ -116,6 +121,7 @@ export class LogFollower implements AsyncIterable<Poll> {
     this.cursor = options.cursor;
     this.adaptive = options.adaptive ?? false;
     this.maxIdle = Math.max(1, options.maxIdle ?? 5);
+    this.maxOffline = options.maxOffline ?? 120;
     this.store = asStore(options.saveTo);
     if (this.cursor !== undefined || !this.store) this.loaded = true;
   }
@@ -129,6 +135,7 @@ export class LogFollower implements AsyncIterable<Poll> {
       this.cursor = saved.Cursor;
       this.handled = saved.Handled;
       this.resumed = true;
+      this.saved = this.position();
     }
   }
 
@@ -174,11 +181,21 @@ export class LogFollower implements AsyncIterable<Poll> {
     return fresh;
   }
 
-  /** Save the position (done for you after each poll when you loop). Call it yourself with `poll()`. */
+  private position(): string {
+    return JSON.stringify([this.cursor, this.handled]);
+  }
+
+  /**
+   * Save the position (done for you after each poll when you loop). Call it yourself with `poll()`.
+   * Nothing is written if the position hasn't moved since the last save.
+   */
   async save(): Promise<void> {
     if (!this.store || this.cursor === undefined) return;
+    const position = this.position();
+    if (position === this.saved) return;
     try {
       await this.store.save(makeState(this.cursor, this.handled));
+      this.saved = position;
     } catch (err) {
       console.error("[oxrpy] Couldn't save the position:", err);
     }
@@ -188,10 +205,18 @@ export class LogFollower implements AsyncIterable<Poll> {
    * Milliseconds to wait before the next poll: just after `NextHeartbeat`, or 30 s while offline.
    * With `adaptive`, each poll that brings nothing new stretches the wait (1.5×, up to `maxIdle`),
    * an empty server goes straight to `maxIdle`, and the first new entry resets it.
+   * A server that stays offline is then checked less often too: at a tenth of the time it's been
+   * offline, up to `maxOffline`.
    */
   nextDelay(data: ServerData | undefined = this.last, offlineDelayMs = 30_000): number {
     const next = data?.NextHeartbeat;
-    if (!next) return offlineDelayMs;
+    if (!next) {
+      if (!this.adaptive || !data || data.Online) return offlineDelayMs;
+      const max = this.maxOffline * 1000;
+      // No LastHeartbeat: it has never been online.
+      const stretched = data.LastHeartbeat ? (Date.now() - data.LastHeartbeat * 1000) / 10 : max;
+      return Math.max(offlineDelayMs, Math.min(max, stretched));
+    }
     let delay = Math.max(1000, next * 1000 - Date.now() + 500);
     if (this.adaptive) {
       if (data?.Server?.CurrentPlayers === 0) return Math.max(delay, this.maxIdle * 1000);

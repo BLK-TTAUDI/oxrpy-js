@@ -5,10 +5,16 @@
  * bad duration or team fails straight away. The client's methods (`api.kick` …) send them.
  */
 
+import type { MapItemStyle, MovedMapItem, NewMapItem } from "./types.js";
+
 export const TEAMS = ["Civilian", "Police", "Ambulance", "Highways", "Fire"] as const;
+/** Dispatch can be sent announcements, but players can't be put on it. */
+export const ANNOUNCE_TEAMS = [...TEAMS, "Dispatch"] as const;
 export const EMERGENCY_TEAMS = ["Police", "Ambulance", "Fire", "Highways"] as const;
 export const WEATHER = ["Clear", "Rain", "Snow", "Thunderstorm"] as const;
 export const TOOLS = ["megaphone", "firestarter", "lectern", "flag", "staffcuffs"] as const;
+/** The most items `map place`, `map move` and `map remove` take at once. */
+export const MAX_MAP_ITEMS = 500;
 export const ALERT_STYLES = { normal: "alert", yellow: "yellowalert", red: "redalert" } as const;
 
 export type Team = (typeof TEAMS)[number];
@@ -54,6 +60,30 @@ function num(value: unknown, what: string): string {
   const n = Number(value);
   if (!Number.isFinite(n)) throw new TypeError(`${what} must be a number, got ${JSON.stringify(value)}`);
   return String(n);
+}
+
+/** A map save: its number in the list, its Id, or its name (quoted if it has spaces). */
+function slotText(value: Target): string {
+  const out = text(value, "slot");
+  if (!out.includes(" ")) return out;
+  if (out.includes('"')) throw new TypeError(`A name with quotes in it can't be sent; use the save's Id instead: ${out}`);
+  return `"${out}"`;
+}
+
+function atMost500<T>(list: readonly T[], what: string): readonly T[] {
+  if (!list.length || list.length > MAX_MAP_ITEMS) throw new RangeError(`${what} must have from 1 to ${MAX_MAP_ITEMS} items in it, got ${list.length}`);
+  return list;
+}
+
+/** Up to 500 items as JSON, checked for the fields they must have. */
+function mapItems(items: object | readonly object[], idField: "Id" | "Uid"): string {
+  const list = atMost500((Array.isArray(items) ? items : [items]) as Array<Record<string, unknown>>, "items");
+  for (const item of list) {
+    if (!item?.[idField] || ![item.X, item.Y, item.Z].every(Number.isFinite)) {
+      throw new TypeError(`Every item needs ${idField}, X, Y and Z (numbers), got ${JSON.stringify(item)}`);
+    }
+  }
+  return JSON.stringify(list);
 }
 
 /** Turn `"7d"`, `"1d12h"` or a number of seconds into the `ban` command's duration. */
@@ -131,7 +161,7 @@ export const commands = {
   setWeather: (weather: string) => join("weather", choice(weather, WEATHER, "weather").toLowerCase()),
   lockWeather: (locked = true) => (locked ? "lockweather" : "unlockweather"),
   announce: (message: string) => join("announce", text(message, "message")),
-  teamAnnounce: (team: string, message: string) => join("teamannounce", choice(team, TEAMS, "team"), text(message, "message")),
+  teamAnnounce: (team: string, message: string) => join("teamannounce", choice(team, ANNOUNCE_TEAMS, "team"), text(message, "message")),
   alert(message: string, style: keyof typeof ALERT_STYLES = "normal") {
     const key = choice(style, Object.keys(ALERT_STYLES) as Array<keyof typeof ALERT_STYLES>, "style");
     return join(ALERT_STYLES[key], text(message, "message"));
@@ -148,10 +178,41 @@ export const commands = {
   assignIncident: (incidentId: string, player: Target) => join("incident", "assign", target(incidentId, "incidentId"), target(player)),
   closeIncident: (incidentId: string) => join("incident", "close", target(incidentId, "incidentId")),
   radio: (team: string, message: string) => join("radio", choice(team, EMERGENCY_TEAMS, "team"), text(message, "message")),
-  startCallout: (team: "Fire" | "Highways", key: string) => join("callout", choice(team, ["Fire", "Highways"] as const, "team"), target(key, "key")),
+  startCallout: (team: string, key: string) => join("callout", choice(team, EMERGENCY_TEAMS, "team"), target(key, "key")),
   ambulanceCallout: (player?: Target) => join("callout", "ambulance", player !== undefined ? target(player) : undefined),
   listCallouts: () => "callouts",
   stopFires: () => "stopfires",
+
+  // MapKit. A `slot` is one of the server's saves: its number in the list, its `Id` or its name.
+  loadMap: (slot: Target) => join("map", "load", slotText(slot)),
+  saveMap: (slot?: Target) => join("map", "save", slot !== undefined && slotText(slot)),
+  saveMapAs: (name: string) => join("map", "saveas", text(name, "name")),
+  renameMap: (slot: Target, name: string) => join("map", "rename", slotText(slot), text(name, "name")),
+  deleteMap: (slot: Target) => join("map", "delete", slotText(slot)),
+  setStartupMap: (slot: Target | null | undefined) => join("map", "startup", slot === null || slot === undefined ? "off" : slotText(slot)),
+  discardMapChanges: () => "map discard",
+  clearMap: () => "map clear",
+  shareMap: (slot: Target) => join("map", "share", slotText(slot)),
+  getMapShareCode: (slot: Target) => join("map", "sharecode", slotText(slot)),
+  importMap: (code: string, name?: string, custom = false) =>
+    join("map", "import", target(code, "code"), custom && "--custom", name ? text(name, "name") : undefined),
+  peekMap: (code: string) => join("map", "peek", target(code, "code")),
+  getMapItems: (page = 1) => join("map", "items", intRange(page, 1, 10 ** 6, "page")),
+  placeMapItems: (items: NewMapItem | readonly NewMapItem[]) => join("map", "place", mapItems(items, "Id")),
+  moveMapItems: (items: MovedMapItem | readonly MovedMapItem[]) => join("map", "move", mapItems(items, "Uid")),
+  removeMapItems: (uids: string | readonly string[]) =>
+    join("map", "remove", ...atMost500(typeof uids === "string" ? [uids] : uids, "uids").map((uid) => target(uid, "uid"))),
+  setMapItem: (uid: string, value: string | number) => join("map", "set", target(uid, "uid"), text(value, "value")),
+  resizeMapItem(uid: string, x: number, y?: number, z?: number) {
+    if ((y === undefined) !== (z === undefined)) throw new TypeError("Give one size for the whole item, or all of x, y and z");
+    const sizes = [x, y, z].filter((size) => size !== undefined).map((size) => num(size, "size"));
+    if (!sizes.every((size) => Number(size) >= 0.1)) throw new RangeError(`Sizes must be 0.1 or more, got ${sizes.join(", ")}`);
+    return join("map", "size", target(uid, "uid"), ...sizes);
+  },
+  styleMapItem(uid: string, style: MapItemStyle) {
+    if (!style || typeof style !== "object" || Array.isArray(style)) throw new TypeError(`style must be an object, got ${JSON.stringify(style)}`);
+    return join("map", "style", target(uid, "uid"), JSON.stringify(style));
+  },
 
   // Server
   setSetting: (name: string, value: unknown) => join("setting", target(name, "name"), JSON.stringify(value)),
