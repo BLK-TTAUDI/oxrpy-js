@@ -216,3 +216,38 @@ describe("MapKit", () => {
     expect(() => api.removeMapItems(Array(501).fill("i1"))).toThrow(RangeError);
   });
 });
+
+describe("server management commands", () => {
+  it("sends settings, restrictions, lists and merges", async () => {
+    const { api, calls } = client(Array.from({ length: 6 }, () => ok(OK)));
+    await api.setSettings(Object.fromEntries(Array.from({ length: 40 }, (_, n) => [`S${n}`, n]))); // 40 is the most
+    await api.restrictItem("loadable", "fire", "Hose Reel", {});
+    await api.orderGroups(["CID", "7"]);
+    await api.listCustom("cards");
+    await api.editCustom("cards", "Welcome!", { Body: "Read the rules" });
+    await api.mergeMaps("a1b2", "#3");
+    expect(calls.slice(1).map((c) => c.body.command)).toEqual([
+      "restrict loadable Fire Hose Reel {}",
+      'groups order ["CID","7"]',
+      "cards",
+      'cards edit Welcome! {"Body":"Read the rules"}',
+      "map merge a1b2 #3",
+    ]);
+  });
+
+  it("checks arguments before sending", () => {
+    const { api, calls } = client([]);
+    const bad: Array<() => unknown> = [
+      () => api.deleteCustom("vehicles", true as unknown as number), // a boolean isn't a position
+      () => api.moveCustom("vehicles", "Dog Van", 1.5),
+      () => api.setSettings("Name" as unknown as Record<string, unknown>),
+      () => api.setSettings(Array.from({ length: 41 }, (_, n) => ({ Setting: "S", Value: n }))),
+      () => api.orderGroups("CID" as unknown as string[]),
+      () => api.mergeMaps("Race day", 'The "big" one'),
+      () => api.routeChannel("Robbery Alarm", "Firearms"),
+      () => api.setDefaultChannel("Dispatch", "Firearms"),
+    ];
+    for (const call of bad) expect(call).toThrow();
+    expect(calls).toEqual([]);
+  });
+});

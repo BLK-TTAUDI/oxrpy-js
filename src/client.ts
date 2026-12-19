@@ -1,6 +1,6 @@
 /** The Oxford Response private server API client. */
 
-import { commands, type Duration, type Target } from "./commands.js";
+import { commands, type CustomList, type Duration, type RestrictKind, type ShareKind, type Target } from "./commands.js";
 import {
   AUDIT_CATEGORIES, BASE_URL, MAX_BATCH, MAX_RETRY_WAIT_MS, USER_AGENT, sectionName,
 } from "./constants.js";
@@ -19,8 +19,8 @@ import { sleep } from "./util.js";
 import { CommandWindow, chunk, planGroupChanges, planStaffChanges, type UserKey } from "./sync.js";
 import type {
   ApiStatus, Atm, AuditEntry, AuditPage, Ban, BansPage, Catalogue, CommandLog, CommandResult, CommandResultLog,
-  CommandStatus, Event, Group, Incidents, JoinLog, KillLog, MapItem, MapItemStyle, MapItemsPage, MapKit, MapShare,
-  ModCall, MovedMapItem, NewMapItem, Player, QueueEntry, RadioCall, Robbery,
+  CommandStatus, Event, Group, GroupFields, Incidents, JoinLog, KillLog, MapItem, MapItemStyle, MapItemsPage, MapKit, MapShare,
+  ModCall, MovedMapItem, NewMapItem, Player, QueueEntry, RadioCall, RankFields, Robbery,
   ServerData, Settings, Shot, Staff, Teams, Tracks, Vehicle, World,
 } from "./types.js";
 
@@ -670,6 +670,37 @@ export class OxfordAPI {
   unrank(user: Target, o?: CommandOptions) { return this.send(commands.unrank(user), o); }
   groupAdd(user: Target, group: string, o?: CommandOptions) { return this.send(commands.groupAdd(user, group), o); }
   groupRemove(user: Target, group: string, o?: CommandOptions) { return this.send(commands.groupRemove(user, group), o); }
+  /** Give someone the built-in Admin rank (the `admin` command). */
+  makeAdmin(user: Target, o?: CommandOptions) { return this.send(commands.makeAdmin(user), o); }
+  /** Give someone the built-in Manager rank (the `manager` command). */
+  makeManager(user: Target, o?: CommandOptions) { return this.send(commands.makeManager(user), o); }
+  /** Take someone off the staff (`unadmin`). It won't remove a Manager. */
+  removeAdmin(user: Target, o?: CommandOptions) { return this.send(commands.removeAdmin(user), o); }
+  /** Take a Manager off the staff (`unmanager`). It only works on a Manager. */
+  removeManager(user: Target, o?: CommandOptions) { return this.send(commands.removeManager(user), o); }
+  /** The ranks, highest first, and how many hold each, in `Message`. `getStaff()` has them as data. */
+  listRanks(o?: CommandOptions) { return this.send(commands.listRanks(), o); }
+  /**
+   * Add a rank at the bottom (AdvancedServer): `{ Name: "CID", Colour: "#2266FF", Permissions: ["command.kick"] }`.
+   * Only `Name` is needed (up to 24 characters); up to 50 ranks. A new name is text players read: one a minute.
+   */
+  createRank(rank: RankFields & { Name: string }, o?: CommandOptions) { return this.send(commands.createRank(rank), o); }
+  /** Change a rank, by name or Id (AdvancedServer). What you leave out stays; `Permissions` replaces the whole list. */
+  editRank(rank: string, changes: RankFields, o?: CommandOptions) { return this.send(commands.editRank(rank, changes), o); }
+  /** Delete a rank, by name or Id (AdvancedServer). Whoever held it comes off the staff. */
+  deleteRank(rank: string, o?: CommandOptions) { return this.send(commands.deleteRank(rank), o); }
+  /** Put every rank in order, highest first, by name or Id (AdvancedServer). */
+  orderRanks(ranks: readonly string[], o?: CommandOptions) { return this.send(commands.orderRanks(ranks), o); }
+  /** Your groups and how many are in each, in `Message` (AdvancedServer). `getGroups()` has them as data. */
+  listGroups(o?: CommandOptions) { return this.send(commands.listGroups(), o); }
+  /** Add a group (AdvancedServer): `{ Name: "Undercover Police", Sync: { GroupId: 1234567, Rank: 10 } }`. Up to 50. */
+  createGroup(group: GroupFields & { Name: string }, o?: CommandOptions) { return this.send(commands.createGroup(group), o); }
+  /** Change a group, by name or Id (AdvancedServer). `Sync: false` clears its sync. */
+  editGroup(group: string, changes: GroupFields, o?: CommandOptions) { return this.send(commands.editGroup(group, changes), o); }
+  /** Delete a group, by name or Id (AdvancedServer). */
+  deleteGroup(group: string, o?: CommandOptions) { return this.send(commands.deleteGroup(group), o); }
+  /** Put every group in order, by name or Id (AdvancedServer). */
+  orderGroups(groups: readonly string[], o?: CommandOptions) { return this.send(commands.orderGroups(groups), o); }
   setTeam(player: Target, team: string, o?: CommandOptions) { return this.send(commands.setTeam(player, team), o); }
   respawn(players: Target, o?: CommandOptions) { return this.send(commands.respawn(players), o); }
   revive(players: Target, o?: CommandOptions) { return this.send(commands.revive(players), o); }
@@ -714,8 +745,20 @@ export class OxfordAPI {
   renameMap(slot: Target, name: string, o?: CommandOptions) { return this.send(commands.renameMap(slot, name), o); }
   /** Delete a save for good. */
   deleteMap(slot: Target, o?: CommandOptions) { return this.send(commands.deleteMap(slot), o); }
-  /** Choose the save that loads when the server starts, or `null` for none. */
+  /** Make a save the only one that loads when the server starts, or `null` for none. */
   setStartupMap(slot: Target | null, o?: CommandOptions) { return this.send(commands.setStartupMap(slot), o); }
+  /**
+   * Load one more save when the server starts. They load in the order they were added: the first is
+   * the one built onto, the rest are added with it. The list is `(await api.getMap()).Startups`.
+   */
+  addStartupMap(slot: Target, o?: CommandOptions) { return this.send(commands.addStartupMap(slot), o); }
+  /** Stop a save loading when the server starts. */
+  removeStartupMap(slot: Target, o?: CommandOptions) { return this.send(commands.removeStartupMap(slot), o); }
+  /**
+   * Make a new save from two of this server's saves, called `name` or `"<first> + <second>"`. Items stay
+   * where they were built and exact duplicates are dropped. Neither save changes; unsaved changes aren't used.
+   */
+  mergeMaps(first: Target, second: Target, name?: string, o?: CommandOptions) { return this.send(commands.mergeMaps(first, second, name), o); }
   /** Take the map back to how its save was last saved. */
   discardMapChanges(o?: CommandOptions) { return this.send(commands.discardMapChanges(), o); }
   /** Take everything off the map. The saves are kept. */
@@ -745,6 +788,55 @@ export class OxfordAPI {
   styleMapItem(uid: string, style: MapItemStyle, o?: CommandOptions) { return this.send(commands.styleMapItem(uid, style), o); }
   /** Change a setting; `value` is sent as JSON. Lists and objects replace the whole value: see `updateSetting`. */
   setSetting(name: string, value: unknown, o?: CommandOptions) { return this.send(commands.setSetting(name, value), o); }
+  /**
+   * Change up to 40 settings at once, as Server Management's Save: `{ Name: "Thames Valley RP", MaxPlayers: 36 }`,
+   * or a list of `{ Setting, Value, Rich }`. However many have text, it's one use of the one-a-minute limit.
+   * Each is checked on its own: `Message` says which were saved and which weren't.
+   */
+  setSettings(settings: Record<string, unknown> | ReadonlyArray<{ Setting: string; Value?: unknown; Rich?: boolean }>, o?: CommandOptions) {
+    return this.send(commands.setSettings(settings), o);
+  }
+  /**
+   * Change only some keys of a setting that's an object: `mergeSetting("TeamLimits", { Police: 10, Fire: "default" })`.
+   * `"default"` takes a key back to the game's own. Objects inside merge too.
+   */
+  mergeSetting(name: string, changes: Record<string, unknown>, o?: CommandOptions) { return this.send(commands.mergeSetting(name, changes), o); }
+  /**
+   * Limit who on a team can have one of the game's own items. `kind`: vehicle, weapon (equipment too), uniform,
+   * sign, loadable or trailer; `name` is the Catalogue's. With no `requirement` it's staff only, or e.g.
+   * `{ StaffOnly: true, Groups: [...], XP: 500 }`.
+   */
+  restrictItem(kind: RestrictKind, team: string, name: string, requirement?: Record<string, unknown>, o?: CommandOptions) {
+    return this.send(commands.restrictItem(kind, team, name, requirement), o);
+  }
+  /** Let everyone on the team have one of the game's own items again. */
+  unrestrictItem(kind: RestrictKind, team: string, name: string, o?: CommandOptions) { return this.send(commands.unrestrictItem(kind, team, name), o); }
+  // Your own lists: custom vehicles (FleetKit), signs, uniforms and radio channels (RoleplayKit), welcome
+  // cards (AdvancedServer), tags and thumbnails, an item at a time. An `item` is its name (a card's title),
+  // its Id, or a number for its place (1 is the first).
+  /** One of your lists, in `Message`. */
+  listCustom(kind: CustomList, o?: CommandOptions) { return this.send(commands.listCustom(kind), o); }
+  /**
+   * Add an item at the end of a list: an object of the setting's fields (`addCustom("vehicles", { Name: "Dog Van", ... })`),
+   * or for tags and thumbnails the tag or image ID. Uniforms are per team, so they need `team`.
+   */
+  addCustom(kind: CustomList, item: unknown, team?: string, o?: CommandOptions) { return this.send(commands.addCustom(kind, item, team), o); }
+  /** Change an item in a list: only the fields you send change. Not for tags or thumbnails. */
+  editCustom(kind: CustomList, item: Target, changes: Record<string, unknown>, o?: CommandOptions) { return this.send(commands.editCustom(kind, item, changes), o); }
+  /** Take an item out of a list. */
+  deleteCustom(kind: CustomList, item: Target, o?: CommandOptions) { return this.send(commands.deleteCustom(kind, item), o); }
+  /** Move an item to another place in its list (1 is the first). Uniforms move within their team. */
+  moveCustom(kind: CustomList, item: Target, position: number, o?: CommandOptions) { return this.send(commands.moveCustom(kind, item, position), o); }
+  /** The radio channel a team's radio starts on (RoleplayKit); `"game"` for the game's own. */
+  setDefaultChannel(team: string, channel: string, o?: CommandOptions) { return this.send(commands.setDefaultChannel(team, channel), o); }
+  /** Where an alarm or callout goes on the radio, e.g. `routeChannel("Robbery", "Firearms")`; `"default"` for the team's default. */
+  routeChannel(key: string, channel: string, o?: CommandOptions) { return this.send(commands.routeChannel(key, channel), o); }
+  /** Make a share code for one of your custom vehicles, uniforms or signs (by name or Id). The code is in `Message`. */
+  shareCustom(kind: ShareKind, name: string, o?: CommandOptions) { return this.send(commands.shareCustom(kind, name), o); }
+  /** A custom vehicle's, uniform's or sign's current share code, in `Message`, without making one. */
+  getCustomShareCode(kind: ShareKind, name: string, o?: CommandOptions) { return this.send(commands.getCustomShareCode(kind, name), o); }
+  /** Add a shared vehicle, uniform or sign to yours from its code. A map code (`M-…`) makes a new map save. */
+  importCustom(code: string, o?: CommandOptions) { return this.send(commands.importCustom(code), o); }
   newJoinCode(o?: CommandOptions) { return this.send(commands.newJoinCode(), o); }
   queueRemove(user: Target, o?: CommandOptions) { return this.send(commands.queueRemove(user), o); }
   queueFront(user: Target, o?: CommandOptions) { return this.send(commands.queueFront(user), o); }

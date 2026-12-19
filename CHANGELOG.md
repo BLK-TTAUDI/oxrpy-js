@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.0
+
+### Server management by command
+
+Oxford's API can now do most of Server Management by command, and all of it has a helper. See
+[Commands](https://oxrpy.org/js/commands/#changing-settings).
+
+- **Several settings at once:** `setSettings` changes up to 40, and counts as one use of the
+  one-a-minute limit on text players read.
+- **Part of a setting:** `mergeSetting` changes only the keys you send, e.g. one team's limit.
+- **The game's own items:** `restrictItem` and `unrestrictItem` limit who on a team can have one.
+- **Your own lists, an item at a time:** `listCustom`, `addCustom`, `editCustom`,
+  `deleteCustom` and `moveCustom` work on custom vehicles, signs, uniforms, radio channels,
+  welcome cards, tags and thumbnails, so adding one no longer means sending the whole list.
+  `setDefaultChannel` and `routeChannel` set up the radio.
+- **Sharing:** `shareCustom`, `getCustomShareCode` and `importCustom` share custom vehicles,
+  uniforms and signs with another server.
+- **Ranks and groups:** `listRanks`, `createRank`, `editRank`, `deleteRank` and `orderRanks`,
+  and the same for groups. Also `makeAdmin`, `makeManager`, `removeAdmin` and `removeManager`.
+
+### MapKit
+
+- **More than one save can load on start:** `addStartupMap` and `removeStartupMap`, with the
+  list in `(await api.getMap()).Startups`. `setStartupMap` still makes one save the only one.
+- **`mergeMaps`** makes a new save from two of yours.
+
 ## 0.6.0
 
 ### MapKit

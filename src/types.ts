@@ -270,7 +270,27 @@ export interface MapKit {
   MaxSlots?: number;
   Busy?: "Loading" | "Saving" | null;
   Startup?: string | null;
+  /** The Ids of every save that loads when the server starts, in the order they load. */
+  Startups?: string[];
   Slots?: MapSave[];
+}
+
+/** A rank for `createRank` / `editRank`. `false` clears `Colour` or `Sync`. */
+export interface RankFields {
+  Name?: string;
+  Colour?: string | false;
+  /** The keys `Staff.Ranks` gives, e.g. `"command.kick"`; an edit brings its read with it. */
+  Permissions?: string[];
+  /** The Roblox group (at `Rank` or above) that gives it. */
+  Sync?: { GroupId: number; Rank?: number } | false;
+  [key: string]: unknown;
+}
+
+/** A group for `createGroup` / `editGroup`. `Sync: false` clears it. */
+export interface GroupFields {
+  Name?: string;
+  Sync?: { GroupId: number; Rank?: number } | false;
+  [key: string]: unknown;
 }
 
 /** `C` colour (`"C4281C"`), `M` material, `T` transparency, `N` whether it collides, `I` a picture. */

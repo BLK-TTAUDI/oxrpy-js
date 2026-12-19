@@ -5,7 +5,7 @@
  * bad duration or team fails straight away. The client's methods (`api.kick` …) send them.
  */
 
-import type { MapItemStyle, MovedMapItem, NewMapItem } from "./types.js";
+import type { GroupFields, MapItemStyle, MovedMapItem, NewMapItem, RankFields } from "./types.js";
 
 export const TEAMS = ["Civilian", "Police", "Ambulance", "Highways", "Fire"] as const;
 /** Dispatch can be sent announcements, but players can't be put on it. */
@@ -16,8 +16,21 @@ export const TOOLS = ["megaphone", "firestarter", "lectern", "flag", "staffcuffs
 /** The most items `map place`, `map move` and `map remove` take at once. */
 export const MAX_MAP_ITEMS = 500;
 export const ALERT_STYLES = { normal: "alert", yellow: "yellowalert", red: "redalert" } as const;
+/** What `restrictItem` and `unrestrictItem` work on: the game's own items. */
+export const RESTRICT_KINDS = ["vehicle", "weapon", "uniform", "sign", "loadable", "trailer"] as const;
+/** Your own lists that `listCustom`, `addCustom` and the rest change an item at a time. */
+export const CUSTOM_LISTS = ["vehicles", "signs", "cards", "uniforms", "channels", "tags", "thumbnails"] as const;
+/** The lists whose items are plain text or a number rather than an object: they can't be edited. */
+export const PLAIN_LISTS = ["tags", "thumbnails"] as const;
+/** Custom items that can be shared with another server. */
+export const SHARE_KINDS = ["vehicle", "uniform", "sign"] as const;
+/** The most settings `setSettings` changes at once. */
+export const MAX_SETTINGS = 40;
 
 export type Team = (typeof TEAMS)[number];
+export type RestrictKind = (typeof RESTRICT_KINDS)[number];
+export type CustomList = (typeof CUSTOM_LISTS)[number];
+export type ShareKind = (typeof SHARE_KINDS)[number];
 export type Target = string | number;
 /** `"30m"`, `"12h"`, `"7d"`, `"1d12h"`, `"permanent"`, or a number of seconds. */
 export type Duration = string | number;
@@ -68,6 +81,61 @@ function slotText(value: Target): string {
   if (!out.includes(" ")) return out;
   if (out.includes('"')) throw new TypeError(`A name with quotes in it can't be sent; use the save's Id instead: ${out}`);
   return `"${out}"`;
+}
+
+/** An object, sent as JSON. */
+function object(value: unknown, what: string): string {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`${what} must be an object, got ${JSON.stringify(value)}`);
+  return JSON.stringify(value);
+}
+
+/** An object that must have a `Name`, sent as JSON. */
+function named(value: unknown, what: string): string {
+  const name = (value as { Name?: unknown } | null)?.Name;
+  if (!value || typeof value !== "object" || Array.isArray(value) || !String(name ?? "").trim()) {
+    throw new TypeError(`${what} must be an object with a Name, got ${JSON.stringify(value)}`);
+  }
+  return JSON.stringify(value);
+}
+
+/** A list of names or Ids, highest first, sent as JSON. */
+function names(values: readonly Target[], what: string): string {
+  if (!Array.isArray(values) || !values.length) throw new TypeError(`${what} must be a list of names or Ids, highest first, got ${JSON.stringify(values)}`);
+  return JSON.stringify(values.map((value) => text(value, what)));
+}
+
+/** One item of a custom list: its name, its Id, or a whole number for its position (`#1`). */
+function which(value: Target, what = "item"): string {
+  if (typeof value === "boolean") throw new TypeError(`${what} must be a name, an Id or a position, got ${value}`);
+  if (typeof value === "number") return `#${intRange(value, 1, 10 ** 6, what)}`;
+  return text(value, what);
+}
+
+function settingsBody(settings: Record<string, unknown> | ReadonlyArray<{ Setting: string; Value?: unknown; Rich?: boolean }>): string {
+  let count: number;
+  if (Array.isArray(settings)) {
+    if (!settings.every((entry) => entry && typeof entry === "object" && entry.Setting)) throw new TypeError("Every entry in the list needs a Setting");
+    count = settings.length;
+  } else if (settings && typeof settings === "object") {
+    count = Object.keys(settings).length;
+  } else {
+    throw new TypeError(`settings must be an object or a list of objects, got ${JSON.stringify(settings)}`);
+  }
+  if (count < 1 || count > MAX_SETTINGS) throw new RangeError(`settings must have from 1 to ${MAX_SETTINGS} in it, got ${count}`);
+  return JSON.stringify(settings);
+}
+
+function addCustomText(kind: string, item: unknown, team?: string): string {
+  const list = choice(kind, CUSTOM_LISTS, "kind");
+  if ((list === "uniforms") !== (team !== undefined)) throw new TypeError("team is needed for uniforms, and only for them");
+  const value = (PLAIN_LISTS as readonly string[]).includes(list) ? text(item, "item") : object(item, "item");
+  return join(list, "add", team !== undefined && choice(team, TEAMS, "team"), value);
+}
+
+function editCustomText(kind: string, item: Target, changes: object): string {
+  const list = choice(kind, CUSTOM_LISTS, "kind");
+  if ((PLAIN_LISTS as readonly string[]).includes(list)) throw new TypeError(`${list} can't be edited: delete it and add it again`);
+  return join(list, "edit", which(item), object(changes, "changes"));
 }
 
 function atMost500<T>(list: readonly T[], what: string): readonly T[] {
@@ -135,6 +203,20 @@ export const commands = {
   unrank: (user: Target) => join("unrank", target(user, "user")),
   groupAdd: (user: Target, group: string) => join("group", "add", target(user, "user"), text(group, "group")),
   groupRemove: (user: Target, group: string) => join("group", "remove", target(user, "user"), text(group, "group")),
+  makeAdmin: (user: Target) => join("admin", target(user, "user")),
+  makeManager: (user: Target) => join("manager", target(user, "user")),
+  removeAdmin: (user: Target) => join("unadmin", target(user, "user")),
+  removeManager: (user: Target) => join("unmanager", target(user, "user")),
+  listRanks: () => "ranks",
+  createRank: (rank: RankFields & { Name: string }) => join("ranks", "create", named(rank, "rank")),
+  editRank: (rank: string, changes: RankFields) => join("ranks", "edit", text(rank, "rank"), object(changes, "changes")),
+  deleteRank: (rank: string) => join("ranks", "delete", text(rank, "rank")),
+  orderRanks: (ranks: readonly string[]) => join("ranks", "order", names(ranks, "ranks")),
+  listGroups: () => "groups",
+  createGroup: (group: GroupFields & { Name: string }) => join("groups", "create", named(group, "group")),
+  editGroup: (group: string, changes: GroupFields) => join("groups", "edit", text(group, "group"), object(changes, "changes")),
+  deleteGroup: (group: string) => join("groups", "delete", text(group, "group")),
+  orderGroups: (groups: readonly string[]) => join("groups", "order", names(groups, "groups")),
 
   // Players and vehicles
   setTeam: (player: Target, team: string) => join("team", target(player), choice(team, TEAMS, "team")),
@@ -190,6 +272,10 @@ export const commands = {
   renameMap: (slot: Target, name: string) => join("map", "rename", slotText(slot), text(name, "name")),
   deleteMap: (slot: Target) => join("map", "delete", slotText(slot)),
   setStartupMap: (slot: Target | null | undefined) => join("map", "startup", slot === null || slot === undefined ? "off" : slotText(slot)),
+  addStartupMap: (slot: Target) => join("map", "startup", "add", slotText(slot)),
+  removeStartupMap: (slot: Target) => join("map", "startup", "remove", slotText(slot)),
+  mergeMaps: (first: Target, second: Target, name?: string) =>
+    join("map", "merge", slotText(first), slotText(second), name ? text(name, "name") : undefined),
   discardMapChanges: () => "map discard",
   clearMap: () => "map clear",
   shareMap: (slot: Target) => join("map", "share", slotText(slot)),
@@ -216,6 +302,25 @@ export const commands = {
 
   // Server
   setSetting: (name: string, value: unknown) => join("setting", target(name, "name"), JSON.stringify(value)),
+  setSettings: (settings: Record<string, unknown> | ReadonlyArray<{ Setting: string; Value?: unknown; Rich?: boolean }>) =>
+    join("settings", settingsBody(settings)),
+  mergeSetting: (name: string, changes: Record<string, unknown>) => join("merge", target(name, "name"), object(changes, "changes")),
+  restrictItem: (kind: string, team: string, name: string, requirement?: Record<string, unknown>) =>
+    join("restrict", choice(kind, RESTRICT_KINDS, "kind"), choice(team, TEAMS, "team"), text(name, "name"),
+      requirement !== undefined && object(requirement, "requirement")),
+  unrestrictItem: (kind: string, team: string, name: string) =>
+    join("unrestrict", choice(kind, RESTRICT_KINDS, "kind"), choice(team, TEAMS, "team"), text(name, "name")),
+  listCustom: (kind: string) => choice(kind, CUSTOM_LISTS, "kind"),
+  addCustom: (kind: string, item: unknown, team?: string) => addCustomText(kind, item, team),
+  editCustom: (kind: string, item: Target, changes: Record<string, unknown>) => editCustomText(kind, item, changes),
+  deleteCustom: (kind: string, item: Target) => join(choice(kind, CUSTOM_LISTS, "kind"), "delete", which(item)),
+  moveCustom: (kind: string, item: Target, position: number) =>
+    join(choice(kind, CUSTOM_LISTS, "kind"), "move", which(item), intRange(position, 1, 10 ** 6, "position")),
+  setDefaultChannel: (team: string, channel: string) => join("channels", "default", choice(team, TEAMS, "team"), text(channel, "channel")),
+  routeChannel: (key: string, channel: string) => join("channels", "route", target(key, "key"), text(channel, "channel")),
+  shareCustom: (kind: string, name: string) => join("share", choice(kind, SHARE_KINDS, "kind"), text(name, "name")),
+  getCustomShareCode: (kind: string, name: string) => join("sharecode", choice(kind, SHARE_KINDS, "kind"), text(name, "name")),
+  importCustom: (code: string) => join("import", target(code, "code")),
   newJoinCode: () => "joincode",
   queueRemove: (user: Target) => join("queue", "remove", target(user, "user")),
   queueFront: (user: Target) => join("queue", "front", target(user, "user")),
