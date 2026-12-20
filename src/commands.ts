@@ -47,6 +47,10 @@ export function target(value: Target, what = "player"): string {
 
 /** Free text: the rest of the line. Newlines and runs of spaces become one space. */
 export function text(value: unknown, what: string, maxLength?: number): string {
+  // An options object in the wrong place would be sent as "[object Object]".
+  if (typeof value === "object" && value !== null) {
+    throw new TypeError(`${what} must be text, got ${JSON.stringify(value)} (options like { check: false } go last, after every other argument)`);
+  }
   const out = String(value ?? "").split(/\s+/).filter(Boolean).join(" ");
   if (!out) throw new TypeError(`${what} can't be empty`);
   if (maxLength !== undefined && out.length > maxLength) {
@@ -96,6 +100,16 @@ function named(value: unknown, what: string): string {
     throw new TypeError(`${what} must be an object with a Name, got ${JSON.stringify(value)}`);
   }
   return JSON.stringify(value);
+}
+
+/** Who can have a restricted item, e.g. `{ StaffOnly: true, Groups: [...], XP: 500 }`. */
+export type ItemRequirement = Record<string, unknown> & { check?: never };
+
+function requirementText(value: ItemRequirement): string {
+  if (value && typeof value === "object" && "check" in value) {
+    throw new TypeError("options like { check: false } go last: pass undefined as the requirement first");
+  }
+  return object(value, "requirement");
 }
 
 /** A list of names or Ids, highest first, sent as JSON. */
@@ -305,9 +319,9 @@ export const commands = {
   setSettings: (settings: Record<string, unknown> | ReadonlyArray<{ Setting: string; Value?: unknown; Rich?: boolean }>) =>
     join("settings", settingsBody(settings)),
   mergeSetting: (name: string, changes: Record<string, unknown>) => join("merge", target(name, "name"), object(changes, "changes")),
-  restrictItem: (kind: string, team: string, name: string, requirement?: Record<string, unknown>) =>
+  restrictItem: (kind: string, team: string, name: string, requirement?: ItemRequirement) =>
     join("restrict", choice(kind, RESTRICT_KINDS, "kind"), choice(team, TEAMS, "team"), text(name, "name"),
-      requirement !== undefined && object(requirement, "requirement")),
+      requirement !== undefined && requirementText(requirement)),
   unrestrictItem: (kind: string, team: string, name: string) =>
     join("unrestrict", choice(kind, RESTRICT_KINDS, "kind"), choice(team, TEAMS, "team"), text(name, "name")),
   listCustom: (kind: string) => choice(kind, CUSTOM_LISTS, "kind"),

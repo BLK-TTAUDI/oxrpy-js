@@ -66,7 +66,7 @@ describe("limits that follow Oxford", () => {
     await api.getPlayers();
     expect(api.limiters.data!.rate).toBe(100);
     expect(api.limiters.get!.rate).toBe(100); // all GETs share one limit with an app key
-    expect(api.limiters.data!.capacity).toBe(200);
+    expect(api.limiters.data!.capacity).toBe(170); // 85% of Oxford's burst of 200
   });
 
   it("keeps its limits without an app key", async () => {
@@ -367,4 +367,45 @@ it("leaves offline servers out of the average interval", async () => {
   expect(pool.stats.perServer.off.interval).toBeLessThan(0.12); // starts afresh once it's back
   pool.stop();
   await running;
+});
+
+describe("bursts and order", () => {
+  it("keeps bursts a little under Oxford's", () => {
+    const { fetch } = fakeFetch(() => ok(TOP));
+    const key = new OxfordAPI({ serverKey: "sk", fetch }).limiters;
+    expect([key.data!.capacity, key.get!.capacity, key.command!.capacity]).toEqual([1.7, 12.75, 1]);
+    const app = new OxfordAPI({ serverKey: "sk", appKey: APP_KEY, fetch }).limiters;
+    expect([app.data!.capacity, app.command!.capacity]).toEqual([34, 4.25]);
+    const pool = new ServerPool({ appKey: APP_KEY, fetch }) as unknown as { ipBucket: TokenBucket; sharedLimiters: { data: TokenBucket } };
+    expect([pool.sharedLimiters.data.capacity, pool.ipBucket.capacity]).toEqual([34, 25.5]);
+  });
+
+  it("leaves entries past the cursor for the next poll, so logs stay in order", async () => {
+    // One log had more new entries than fit, so Cursor stops at 12 and the rest come next time.
+    const kills = (...seqs: number[]) => seqs.map((Seq) => ({ Seq, Type: "Kill" }));
+    const joins = [{ Seq: 14, Type: "Join" }, { Seq: 11, Type: "Join" }];
+    const replies = [
+      { ...TOP, Cursor: 9, KillLogs: kills(9), JoinLogs: [] },
+      { ...TOP, Cursor: 12, KillLogs: kills(12, 10), JoinLogs: joins },
+      { ...TOP, Cursor: 15, KillLogs: kills(15, 13), JoinLogs: joins.slice(0, 1) },
+    ];
+    const { fetch } = fakeFetch(() => ok(replies.shift()));
+    const follower = new OxfordAPI({ serverKey: "sk", rateLimit: "none", fetch }).follow(["KillLogs", "JoinLogs"]);
+    const seen: number[][] = [];
+    for (let i = 0; i < 3; i++) {
+      const { fresh } = await follower.poll();
+      seen.push(Object.values(fresh).flat().map((e) => e.Seq as number).sort((a, b) => a - b));
+    }
+    expect(seen).toEqual([[9], [10, 11, 12], [13, 14, 15]]);
+  });
+
+  it("never holds entries back if the cursor is stuck", async () => {
+    const stuck = { ...TOP, Cursor: 9, KillLogs: [{ Seq: 10, Type: "Kill" }] };
+    const replies = [{ ...TOP, Cursor: 9, KillLogs: [] }, stuck, stuck];
+    const { fetch } = fakeFetch(() => ok(replies.shift()));
+    const follower = new OxfordAPI({ serverKey: "sk", rateLimit: "none", fetch }).follow(["KillLogs"]);
+    const counts: number[] = [];
+    for (let i = 0; i < 3; i++) counts.push((await follower.poll()).fresh.KillLogs!.length);
+    expect(counts).toEqual([0, 1, 0]);
+  });
 });

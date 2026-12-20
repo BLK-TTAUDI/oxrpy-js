@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1
+
+- **Misplaced options are refused.** `api.kick(player, { check: false })` used to kick them with the
+  reason `[object Object]`. `kick`, `ban`, `saveMap`, `importMap`, `mergeMaps` and `restrictItem`
+  now throw a `TypeError` instead. Options go last: `api.kick(player, undefined, { check: false })`.
+- **No more 429 when reads start.** Bursts now stop a little short of Oxford's own limit.
+- **Events stay in order in a rush.** When one log had more new entries than fit in a response (100,
+  unless you set `limit`), entries from other logs could arrive ahead of older ones.
+
 ## 0.7.0
 
 ### Server management by command

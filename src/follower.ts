@@ -164,11 +164,16 @@ export class LogFollower implements AsyncIterable<Poll> {
   /** Which entries in a response are new (also advances the cursor). */
   process(data: ServerData): Record<string, any[]> {
     const fresh: Record<string, any[]> = {};
+    // When one log has more new entries than fit, Cursor stops at the last one sent. Entries past
+    // it in other logs come again with the next poll, so leave them until then: handling them now
+    // would put them ahead of older entries still to come.
+    const moved = this.cursor !== undefined && typeof data.Cursor === "number" && data.Cursor > this.cursor;
+    const stop = moved ? data.Cursor! : Infinity;
     for (const log of this.logs) {
       const entries = ((data[log] as Array<{ Seq?: number }> | null | undefined) ?? []).slice().reverse();
       fresh[log] = entries.filter((entry) => {
         if (entry.Seq === undefined) return true;
-        if (entry.Seq <= (this.handled[log] ?? -1)) return false;
+        if (entry.Seq <= (this.handled[log] ?? -1) || entry.Seq > stop) return false;
         this.handled[log] = entry.Seq;
         return true;
       });

@@ -20,7 +20,7 @@ export {
 } from "./errors.js";
 export {
   commands, formatDuration, CUSTOM_LISTS, MAX_SETTINGS, RESTRICT_KINDS, SHARE_KINDS, TEAMS,
-  type CustomList, type Duration, type RestrictKind, type ShareKind, type Target, type Team,
+  type CustomList, type Duration, type ItemRequirement, type RestrictKind, type ShareKind, type Target, type Team,
 } from "./commands.js";
 export { AUDIT_CATEGORIES, BASE_URL, LOG_SECTIONS, SECTIONS, VERSION, type LogSection, type Section } from "./constants.js";
 export * as lookup from "./lookup.js";

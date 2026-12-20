@@ -13,4 +13,7 @@ api.on("Kill", (kill) => kill.JoinType);
 api.on("Join", (entry) => entry.Usernmae);
 // @ts-expect-error helpers check their argument types
 api.wanted("x", "three");
+api.restrictItem("weapon", "Police", "MP5", { StaffOnly: true, XP: 500 });
+// @ts-expect-error options go after the requirement, not in its place
+api.restrictItem("weapon", "Police", "MP5", { check: false });
 new ServerPool().on("Kill", (server: string, kill) => kill.KillerUsername);

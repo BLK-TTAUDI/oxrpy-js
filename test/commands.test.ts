@@ -123,3 +123,22 @@ describe("helper methods", () => {
     expect((await api.kick("amy_hx", undefined, { check: false })).Status).toBe("Failed");
   });
 });
+
+describe("options in the wrong place", () => {
+  const options = { check: false } as any;
+  it.each<[string, () => unknown]>([
+    ["kick", () => c.kick(12345, options)],
+    ["ban", () => c.ban("m4tty_b", options)],
+    ["saveMap", () => c.saveMap(options)],
+    ["importMap", () => c.importMap("M-7K2QX9", options)],
+    ["mergeMaps", () => c.mergeMaps("Car park", "Roadworks", options)],
+    ["restrictItem", () => c.restrictItem("weapon", "Police", "MP5", options)],
+  ])("%s refuses them instead of sending them", (_name, build) => {
+    expect(build).toThrow(TypeError);
+    expect(build).toThrow(/go last/);
+  });
+
+  it("restrictItem still takes a requirement", () => {
+    expect(c.restrictItem("weapon", "Police", "MP5", { StaffOnly: true })).toBe('restrict weapon Police MP5 {"StaffOnly":true}');
+  });
+});

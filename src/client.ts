@@ -1,6 +1,6 @@
 /** The Oxford Response private server API client. */
 
-import { commands, type CustomList, type Duration, type RestrictKind, type ShareKind, type Target } from "./commands.js";
+import { commands, type CustomList, type Duration, type ItemRequirement, type RestrictKind, type ShareKind, type Target } from "./commands.js";
 import {
   AUDIT_CATEGORIES, BASE_URL, MAX_BATCH, MAX_RETRY_WAIT_MS, USER_AGENT, sectionName,
 } from "./constants.js";
@@ -12,7 +12,7 @@ import { Handlers, ServerWatcher, dispatchPlan, warnIfSlow, type EventKey, type 
 import { LogFollower, type FollowOptions } from "./follower.js";
 import { LiveState } from "./live.js";
 import * as lookup from "./lookup.js";
-import { TokenBucket } from "./ratelimit.js";
+import { TokenBucket, safeBurst } from "./ratelimit.js";
 import type { StateStore } from "./state.js";
 import { trimEnd } from "./text.js";
 import { sleep } from "./util.js";
@@ -229,10 +229,10 @@ export class OxfordAPI {
     if (rateLimit === "none" || rateLimit === 0) return { data: undefined, get: undefined, command: undefined };
     if (rateLimit === "auto") {
       if (this.hasAppKey) {
-        const shared = new TokenBucket(20, 40); // standard app tier: GETs 20/s, commands 2/s
-        return { data: shared, get: shared, command: new TokenBucket(2, 5) };
+        const shared = new TokenBucket(20, safeBurst(40)); // standard app tier: GETs 20/s, commands 2/s
+        return { data: shared, get: shared, command: new TokenBucket(2, safeBurst(5)) };
       }
-      return { data: new TokenBucket(1, 2), get: new TokenBucket(5, 15), command: new TokenBucket(1, 1) };
+      return { data: new TokenBucket(1, safeBurst(2)), get: new TokenBucket(5, safeBurst(15)), command: new TokenBucket(1, 1) };
     }
     if (typeof rateLimit === "number" && rateLimit > 0) {
       const rate = 1 / rateLimit;
@@ -328,7 +328,7 @@ export class OxfordAPI {
   private adoptLimit(kind: Limiter, limit: number | undefined): void {
     const bucket = this.limiters[kind];
     if (!bucket || !limit || limit <= 0 || Math.abs(limit - bucket.rate) <= bucket.rate * 0.01) return;
-    bucket.setRate(limit, limit * (kind === "command" ? 2.5 : 2));
+    bucket.setRate(limit, safeBurst(limit * (kind === "command" ? 2.5 : 2)));
   }
 
   private afterAttempt(spec: Spec, status: number | undefined, headers: Headers | undefined, started: number,
@@ -806,7 +806,7 @@ export class OxfordAPI {
    * sign, loadable or trailer; `name` is the Catalogue's. With no `requirement` it's staff only, or e.g.
    * `{ StaffOnly: true, Groups: [...], XP: 500 }`.
    */
-  restrictItem(kind: RestrictKind, team: string, name: string, requirement?: Record<string, unknown>, o?: CommandOptions) {
+  restrictItem(kind: RestrictKind, team: string, name: string, requirement?: ItemRequirement, o?: CommandOptions) {
     return this.send(commands.restrictItem(kind, team, name, requirement), o);
   }
   /** Let everyone on the team have one of the game's own items again. */

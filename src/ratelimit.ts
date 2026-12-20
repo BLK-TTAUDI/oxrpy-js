@@ -44,6 +44,13 @@ class Fifo<T> {
 }
 
 /**
+ * The burst to allow ourselves when Oxford allows `burst`: 85% of it. Their bucket starts refilling
+ * when the first request arrives, a little after ours does, so using all of it can end in a 429 at
+ * the start.
+ */
+export const safeBurst = (burst: number): number => Math.max(1, burst * 0.85);
+
+/**
  * `rate` tokens a second, holding up to `capacity`. Waiting never blocks the event loop.
  *
  * Waiters are served in turn instead of racing for each token, so with many servers sharing one

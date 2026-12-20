@@ -18,7 +18,7 @@ import { OxfordAPI, type ClientOptions } from "./client.js";
 import type { OxfordAPIError } from "./errors.js";
 import { Handlers, type EventKey, type EventMap } from "./events.js";
 import { isApiProblem, isPermanent } from "./follower.js";
-import { TokenBucket } from "./ratelimit.js";
+import { TokenBucket, safeBurst } from "./ratelimit.js";
 import { trimEnd } from "./text.js";
 import type { Event, ServerData, ServerInfo } from "./types.js";
 
@@ -250,10 +250,10 @@ export class ServerPool {
     this.options = options;
     const pacing = (options.rateLimit ?? "auto") === "auto";
     if (pacing && options.appKey) {
-      const shared = new TokenBucket(20, 40);
-      this.sharedLimiters = { data: shared, get: shared, command: new TokenBucket(2, 5) };
+      const shared = new TokenBucket(20, safeBurst(40));
+      this.sharedLimiters = { data: shared, get: shared, command: new TokenBucket(2, safeBurst(5)) };
     }
-    if (pacing) this.ipBucket = new TokenBucket(IP_REQUESTS_PER_SECOND, IP_REQUESTS_PER_SECOND);
+    if (pacing) this.ipBucket = new TokenBucket(IP_REQUESTS_PER_SECOND, safeBurst(IP_REQUESTS_PER_SECOND));
   }
 
   /**
